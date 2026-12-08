@@ -1,0 +1,50 @@
+name: VectorCraft v0.25.3 migration preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [leo-v0253-migration]
+    paths:
+      - 'prepare_v0253.py'
+      - 'v0253/**'
+      - '.github/workflows/verify-v0253-migration.yml'
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/vectorcraft
+          ref: c390b247d77ec5ee50ac5e2bde6acb41c7fa8b9d
+          path: vectorcraft
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check exact upstream and apply migration candidate
+        shell: pwsh
+        run: |
+          $actual = (git -C vectorcraft rev-parse HEAD).Trim()
+          if ($actual -ne "c390b247d77ec5ee50ac5e2bde6acb41c7fa8b9d") { throw "Upstream mismatch" }
+          python -m compileall -q v023 v024 scripts prepare_v0253.py
+          if ($LASTEXITCODE -ne 0) { throw "Python syntax failed" }
+          python prepare_v0253.py vectorcraft
+          if ($LASTEXITCODE -ne 0) { throw "Migration anchor mismatch; port failed patch before shipping" }
+          git -C vectorcraft diff --check
+          if ($LASTEXITCODE -ne 0) { throw "Source whitespace validation failed" }
+          python v021/check_pie_separation.py vectorcraft core
+          if ($LASTEXITCODE -ne 0) { throw "Pie separation failed" }
+      - name: Install upstream Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Check migrated native application (no installer)
+        shell: pwsh
+        working-directory: vectorcraft
+        run: |
+          cargo check --locked -p vectorcraft
+          if ($LASTEXITCODE -ne 0) { throw "Native application compatibility failed" }
